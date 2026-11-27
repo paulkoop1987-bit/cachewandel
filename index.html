@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2f6b3f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Cachewandel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito+Sans:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* Layout: kaart bovenaan, daaronder kaartjes met wandelingen; één kolom, duim-vriendelijk */
+:root{
+  --bg:#f3f6f0; --surface:#ffffff; --fg:#1d2a20; --muted:#5d6b60; --line:#d9e2d6;
+  --accent:#2f6b3f; --accent-fg:#ffffff; --cache:#c56a1b; --chip:#e6efe3;
+  --display:"Fredoka",ui-rounded,system-ui,sans-serif;
+  --body:"Nunito Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#141a16; --surface:#1d2520; --fg:#e4ece4; --muted:#9aab9e; --line:#2e3a32;
+  --accent:#7cc48e; --accent-fg:#0f1a12; --cache:#f0a05a; --chip:#26322a; color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 var(--body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-top:env(safe-area-inset-top,0px);padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
+.wrap{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:14px;padding-block:14px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font:600 1.7rem/1.1 var(--display);margin:0;color:var(--accent);letter-spacing:.2px}
+h1 small{display:block;font:400 .85rem var(--body);color:var(--muted);letter-spacing:0}
+button,.btn{font:700 .9rem var(--body);border:0;border-radius:999px;padding:.6em 1.1em;cursor:pointer;
+  background:var(--accent);color:var(--accent-fg);text-decoration:none;display:inline-flex;align-items:center;gap:.4em}
+button.ghost,.btn.ghost{background:var(--chip);color:var(--fg)}
+.btn.cache{background:var(--cache);color:#fff}
+button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--cache);outline-offset:2px}
+.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:end;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px}
+.controls label{display:flex;flex-direction:column;gap:3px;font-size:.78rem;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+select,input{font:600 .95rem var(--body);padding:.5em .6em;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+.place{flex:1 1 180px;display:flex;gap:6px;align-items:end}
+.place label{flex:1}
+#map{height:42vh;min-height:240px;border-radius:14px;border:1px solid var(--line);z-index:0}
+#status{color:var(--muted);font-weight:600;min-height:1.5em}
+#list{display:flex;flex-direction:column;gap:10px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.card.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+.card h3{font:600 1.1rem/1.25 var(--display);margin:0;text-wrap:balance}
+.meta{display:flex;flex-wrap:wrap;gap:6px;font-size:.82rem}
+.chip{background:var(--chip);border-radius:999px;padding:.15em .65em;font-weight:700;font-variant-numeric:tabular-nums}
+.chip.kid{background:var(--cache);color:#fff}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.desc{color:var(--muted);font-size:.88rem;margin:0}
+.tips{font-size:.85rem;color:var(--muted);background:var(--surface);border:1px dashed var(--line);border-radius:14px;padding:10px 14px}
+.tips b{color:var(--fg)}
+.leaflet-container{background:var(--chip)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Cachewandel<small>Korte rondjes met geocaches in de buurt</small></h1>
+    <button id="locate" type="button">📍 Zoek bij mij</button>
+  </header>
+
+  <div class="controls">
+    <label>Rijafstand
+      <select id="radius">
+        <option value="5000">5 km</option>
+        <option value="10000">10 km</option>
+        <option value="20000" selected>20 km</option>
+        <option value="30000">30 km</option>
+      </select>
+    </label>
+    <label>Max. wandeling
+      <select id="maxlen">
+        <option value="3">3 km</option>
+        <option value="5" selected>5 km</option>
+        <option value="8">8 km</option>
+        <option value="12">12 km</option>
+      </select>
+    </label>
+    <form class="place" id="placeForm">
+      <label>Of kies een plaats
+        <input id="placeInput" type="search" placeholder="bijv. Apeldoorn" autocomplete="off">
+      </label>
+      <button class="ghost" type="submit">Zoek</button>
+    </form>
+  </div>
+
+  <div id="map"></div>
+  <div id="status">Tik op “Zoek bij mij” om te beginnen.</div>
+  <div id="list"></div>
+
+  <div class="tips">
+    <b>Cachen met een kleuter:</b> kies caches met moeilijkheid en terrein 1–1,5 en formaat <i>small</i> of <i>regular</i> (daar zitten ruilspulletjes in). Neem een klein ruilcadeautje, een pen en wat drinken mee.
+    Routegegevens: © OpenStreetMap-bijdragers. Caches bekijk je in de Geocaching- of Opencaching-kaart via de oranje knop.
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const OVERPASS = ["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"];
+const KID = /kabouter|kinder|speel|blotevoeten|sprookje|ontdek|dieren|elfen|heksen|trol|kids|gezin|familie|kleuter|beleef|avontuur/i;
+const $ = id => document.getElementById(id);
+const status = t => $("status").textContent = t;
+const store = {get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}}, set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+
+const map = L.map("map",{zoomControl:true}).setView([52.15,5.3],7);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+let here = null, items = [], selected = null;
+
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function hav(a,b){const R=6371,r=Math.PI/180,dLa=(b[0]-a[0])*r,dLo=(b[1]-a[1])*r;
+  const x=Math.sin(dLa/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+function parseKm(v){if(!v)return null;const m=String(v).replace(",",".").match(/[\d.]+/);if(!m)return null;let n=parseFloat(m[0]);if(/\bm\b|meter/i.test(v)&&!/km/i.test(v))n/=1000;return isFinite(n)?n:null}
+
+async function overpass(q){
+  let err;
+  for(const url of OVERPASS){
+    try{const r=await fetch(url,{method:"POST",body:"data="+encodeURIComponent(q)});
+      if(r.ok)return await r.json();err=new Error("Kaartserver antwoordde "+r.status)}catch(e){err=e}
+  }
+  throw err;
+}
+
+function useLocation(lat,lon,label){
+  here=[lat,lon];store.set("last",{lat,lon,label});
+  layer.clearLayers();
+  L.circleMarker(here,{radius:8,color:"#fff",weight:3,fillColor:"#2f6b3f",fillOpacity:1}).addTo(layer).bindPopup(label||"Jij");
+  map.setView(here,12);
+  search();
+}
+
+$("locate").onclick=()=>{
+  if(!navigator.geolocation){status("Je browser geeft geen locatie door. Typ hierboven een plaats.");return}
+  status("Locatie ophalen…");
+  navigator.geolocation.getCurrentPosition(
+    p=>useLocation(p.coords.latitude,p.coords.longitude,"Jouw locatie"),
+    e=>status(e.code===1?"Locatie is geweigerd. Sta locatie toe in je browser, of typ een plaats.":"Locatie niet gevonden. Probeer opnieuw of typ een plaats."),
+    {enableHighAccuracy:false,timeout:15000,maximumAge:300000});
+};
+$("placeForm").onsubmit=async e=>{
+  e.preventDefault();const q=$("placeInput").value.trim();if(!q)return;
+  status("Plaats zoeken…");
+  try{const r=await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=nl,be&q="+encodeURIComponent(q));
+    const j=await r.json();if(!j.length){status("Die plaats ken ik niet. Probeer een andere spelling.");return}
+    useLocation(+j[0].lat,+j[0].lon,j[0].display_name.split(",")[0]);
+  }catch{status("Zoeken lukte niet. Controleer je internetverbinding.")}
+};
+$("radius").onchange=()=>here&&search();
+$("maxlen").onchange=()=>here&&render();
+
+async function search(){
+  const R=+$("radius").value,[la,lo]=here;
+  status("Wandelingen zoeken in de buurt…");$("list").innerHTML="";
+  const q=`[out:json][timeout:40];
+(relation["route"~"^(hiking|foot|walking)$"](around:${R},${la},${lo});
+ nwr["leisure"="playground"]["name"~"speelbos|natuurspeel|speelnatuur|kabouter",i](around:${R},${la},${lo});
+ nwr["leisure"="nature_reserve"]["name"~"speelbos",i](around:${R},${la},${lo}););
+out tags center;`;
+  let data;
+  try{data=await overpass(q)}catch(e){status("Kaartgegevens ophalen lukte niet ("+e.message+"). Probeer het zo nog eens.");return}
+  const els=data.elements.filter(el=>{
+    const t=el.tags||{};
+    if(el.type==="relation"){
+      if(["nwn","iwn"].includes(t.network))return false;
+      if(t["network:type"]==="node_network")return false;
+      if(!t.name&&!t.ref)return false;
+    }
+    return el.center||(el.lat&&el.lon);
+  });
+  const rels=els.filter(e=>e.type==="relation").map(e=>e.id);
+  let geo={};
+  if(rels.length){
+    status(`${rels.length} routes gevonden, lengtes berekenen…`);
+    try{
+      const g=await overpass(`[out:json][timeout:60];relation(id:${rels.slice(0,120).join(",")});out geom;`);
+      for(const r of g.elements){
+        let km=0,pts=[];
+        for(const m of r.members||[])if(m.type==="way"&&m.geometry){
+          const line=m.geometry.map(p=>[p.lat,p.lon]);pts.push(line);
+          for(let i=1;i<line.length;i++)km+=hav(line[i-1],line[i]);
+        }
+        let loop=false;
+        if(pts.length){const a=pts[0][0],b=pts[pts.length-1].at(-1);loop=hav(a,b)<0.4}
+        geo[r.id]={km,pts,loop,start:pts[0]?.[0]};
+      }
+    }catch{}
+  }
+  items=els.map(el=>{
+    const t=el.tags||{},c=el.center||{lat:el.lat,lon:el.lon},g=geo[el.id];
+    const isRoute=el.type==="relation";
+    const km=isRoute?(g&&g.km>0.2?g.km:parseKm(t.distance)):null;
+    const name=t.name||t.ref;
+    const kid=KID.test(name)||KID.test(t.description||"")||!isRoute;
+    const loop=isRoute&&(t.roundtrip==="yes"||(g&&g.loop));
+    const start=g?.start||[c.lat,c.lon];
+    return {id:el.type+el.id,osm:`https://www.openstreetmap.org/${el.type}/${el.id}`,name,isRoute,km,kid,loop,
+      desc:t.description||t.note||"",colour:t.colour||t.symbol||"",start,center:[c.lat,c.lon],pts:g?.pts||null,
+      away:hav(here,start)};
+  });
+  render();
+}
+
+function score(i){return i.away/5 - (i.kid?6:0) - (i.loop?2:0) + (i.km==null?1.5:0)}
+function render(){
+  const max=+$("maxlen").value;
+  let list=items.filter(i=>!i.isRoute||i.km==null||i.km<=max).sort((a,b)=>score(a)-score(b)).slice(0,25);
+  layer.eachLayer(l=>{if(!(l instanceof L.CircleMarker))layer.removeLayer(l)});
+  const box=$("list");box.innerHTML="";
+  if(!list.length){status("Geen korte rondjes gevonden. Kies een grotere rijafstand of langere wandeling.");return}
+  status(`${list.length} opties, de beste eerst. Tik op een kaartje voor de route.`);
+  list.forEach(i=>{
+    const m=L.marker(i.start,{title:i.name}).addTo(layer).on("click",()=>select(i));
+    i.marker=m;
+    const card=document.createElement("article");card.className="card";card.id="c-"+i.id;
+    const chips=[
+      `<span class="chip">🚗 ${i.away.toFixed(1)} km</span>`,
+      i.isRoute?`<span class="chip">🥾 ${i.km!=null?i.km.toFixed(1)+" km":"lengte onbekend"}</span>`:`<span class="chip">🌳 speelplek</span>`,
+      i.loop?`<span class="chip">🔁 rondje</span>`:"",
+      i.kid?`<span class="chip kid">👧 kindvriendelijk</span>`:""
+    ].join("");
+    const [sl,so]=i.start;
+    card.innerHTML=`<h3>${esc(i.name)}</h3><div class="meta">${chips}</div>
+      ${i.desc?`<p class="desc">${esc(i.desc).slice(0,220)}</p>`:""}
+      <div class="actions">
+        <a class="btn cache" target="_blank" rel="noopener" href="https://www.geocaching.com/play/map?lat=${sl}&lng=${so}&zoom=15">Caches hier</a>
+        <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${sl},${so}">Rijd naar start</a>
+        <a class="btn ghost" target="_blank" rel="noopener" href="https://www.opencaching.nl/map2.php?lat=${sl}&lon=${so}&inputZoom=15">Opencaching</a>
+        <a class="btn ghost" target="_blank" rel="noopener" href="${i.osm}">Route-info</a>
+      </div>`;
+    card.querySelector("h3").onclick=()=>select(i);
+    card.querySelector(".meta").onclick=()=>select(i);
+    box.appendChild(card);
+  });
+  const b=L.latLngBounds([here,...list.map(i=>i.start)]);map.fitBounds(b,{padding:[20,20],maxZoom:13});
+}
+let routeLine=null;
+function select(i){
+  document.querySelectorAll(".card.sel").forEach(c=>c.classList.remove("sel"));
+  const card=$("c-"+i.id);card?.classList.add("sel");
+  if(routeLine){layer.removeLayer(routeLine);routeLine=null}
+  if(i.pts&&i.pts.length){routeLine=L.polyline(i.pts,{color:"#c56a1b",weight:5,opacity:.9}).addTo(layer);map.fitBounds(routeLine.getBounds(),{padding:[20,20]})}
+  else map.setView(i.start,15);
+  i.marker.bindPopup(esc(i.name)).openPopup();
+  card?.scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+
+const last=store.get("last");
+if(last){status(`Laatste plek: ${last.label||"onbekend"}. Tik “Zoek bij mij” voor je huidige locatie.`);useLocation(last.lat,last.lon,last.label)}
+</script>
+</body>
+</html>
